@@ -57,7 +57,7 @@ Open `http://localhost:3000`. The FastAPI backend **must be running** for creati
 - `MAX_SOURCE_CHARS` (default: `10000`)
 - `GENERATION_PROVIDER` (`rules-engine` default, or `gemini`)
 - `GEMINI_API_KEY` (required only when `GENERATION_PROVIDER=gemini`)
-- `GEMINI_MODEL` (default: `gemini-2.0-flash`)
+- `GEMINI_MODEL` (default: `gemini-3.5-flash-lite`)
 - `GEMINI_TIMEOUT_SECONDS` (default: `20`)
 - `GEMINI_MAX_RETRIES` (default: `1`)
 

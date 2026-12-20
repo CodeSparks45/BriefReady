@@ -25,7 +25,7 @@ from app.services.ai.base import (
 )
 from app.services.ai.candidate_builder import build_verified_brief_from_candidates
 
-DEFAULT_GEMINI_MODEL = "gemini-2.0-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 _SYSTEM_INSTRUCTION = """You are a structured requirement-extraction assistant for BriefReady.
 

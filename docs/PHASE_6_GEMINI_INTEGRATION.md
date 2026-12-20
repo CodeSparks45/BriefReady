@@ -6,7 +6,7 @@ Adds an optional Google Gemini structured-output provider (`google-genai>=1.0,<2
 
 - `base.py` — Typed `BriefProvider` interface, `ProviderOutcome` enum, `GenerationProvenance`, and strict `CandidateBriefExtraction` Pydantic schemas (`extra="forbid"` — models cannot emit offsets, hashes, or `verification_status`).
 - `candidate_builder.py` — Maps validated candidates through Phase 2 `verifier.py` (`verify_requirement_evidence` / `verify_evidence_item`) to construct a frozen v1.0.0 `BriefResponse`. Demotes deliverables linked to non-`CONFIRMED` requirements.
-- `gemini_provider.py` — Official `google-genai` SDK adapter (`gemini-2.0-flash` default). Lazy SDK import, explicit `<CLIENT_REQUEST>` data delimiters for prompt-injection hygiene, `temperature=0.0`, `max_output_tokens=4096`, bounded retries, safe error classification.
+- `gemini_provider.py` — Official `google-genai` SDK adapter (`gemini-3.5-flash-lite` default). Lazy SDK import, explicit `<CLIENT_REQUEST>` data delimiters for prompt-injection hygiene, `temperature=0.0`, `max_output_tokens=4096`, bounded retries, safe error classification.
 - `rules_provider.py` — Wraps Phase 3 deterministic `generate_initial_brief`.
 - `orchestrator.py` — Runs the primary provider, logs safe provenance metadata (never keys, raw exceptions, or full source text), and falls back deterministically to `rules-engine` on failure without misreporting fallback as Gemini success.
 
@@ -16,7 +16,7 @@ Adds an optional Google Gemini structured-output provider (`google-genai>=1.0,<2
 |---|---|---|
 | `GENERATION_PROVIDER` | `rules-engine` | `rules-engine` or `gemini` |
 | `GEMINI_API_KEY` | *(empty)* | Required only when `GENERATION_PROVIDER=gemini` |
-| `GEMINI_MODEL` | `gemini-2.0-flash` | Low-cost structured-output Gemini model |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Low-cost structured-output Gemini model |
 | `GEMINI_TIMEOUT_SECONDS` | `20` | Per-request timeout (passed to SDK `HttpOptions.timeout` in ms) |
 | `GEMINI_MAX_RETRIES` | `1` | Bounded retry count (capped at 2; auth/config errors never retried) |
 

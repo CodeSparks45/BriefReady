@@ -142,6 +142,18 @@ class TestGeminiProviderOutcomes:
         assert BAKERY_SOURCE[ev.start_offset : ev.end_offset] == ev.quote
         assert result.brief.deliverables[0].status == DeliverableStatus.CONFIRMED
 
+    def test_default_model_configuration(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from app.services.ai.gemini_provider import DEFAULT_GEMINI_MODEL
+
+        monkeypatch.delenv("GEMINI_MODEL", raising=False)
+        settings = Settings()
+        assert DEFAULT_GEMINI_MODEL == "gemini-3.5-flash-lite"
+        assert settings.gemini_model == "gemini-3.5-flash-lite"
+        assert "gemini-2.0-flash" not in settings.gemini_model
+
+        monkeypatch.setenv("GEMINI_MODEL", "custom-gemini-model")
+        assert Settings().gemini_model == "custom-gemini-model"
+
     def test_missing_api_key_returns_config_error(self) -> None:
         provider = GeminiProvider(api_key=None)
         result = provider.generate(GenerationRequest(source_text=BAKERY_SOURCE))
@@ -275,7 +287,7 @@ class TestEvidenceSafetyAgainstModelClaims:
             source_text=source,
             extraction=extraction,
             provider_name="gemini",
-            model_name="gemini-2.0-flash",
+            model_name="gemini-3.5-flash-lite",
         )
         assert downgraded == 1
         assert brief.requirements[0].category == RequirementCategory.NEEDS_REVIEW
@@ -305,7 +317,7 @@ class TestEvidenceSafetyAgainstModelClaims:
             source_text=source,
             extraction=extraction,
             provider_name="gemini",
-            model_name="gemini-2.0-flash",
+            model_name="gemini-3.5-flash-lite",
         )
         assert downgraded == 0
         ev = brief.requirements[0].evidence[0]
@@ -334,7 +346,7 @@ class TestEvidenceSafetyAgainstModelClaims:
             source_text=source,
             extraction=extraction,
             provider_name="gemini",
-            model_name="gemini-2.0-flash",
+            model_name="gemini-3.5-flash-lite",
         )
         assert downgraded == 1
         assert brief.requirements[0].category == RequirementCategory.NEEDS_REVIEW
