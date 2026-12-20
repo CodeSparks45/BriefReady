@@ -8,7 +8,7 @@ BriefReady converts informal client project requests into structured, evidence-b
 
 ---
 
-## Current Architecture (Phase 5 Integrated)
+## Current Architecture
 
 - **Frontend (`frontend/`):** Next.js (App Router), React, TypeScript, Tailwind CSS.
   - Connects directly to the FastAPI backend via a typed API client (`frontend/src/lib/api.ts`).
@@ -65,6 +65,18 @@ Open `http://localhost:3000`. The FastAPI backend **must be running** for creati
 - `NEXT_PUBLIC_API_BASE_URL` (placeholder: `http://localhost:8000`)
 
 Never commit `.env`, `.env.local`, or `.db` files.
+
+---
+
+## Deployment (Ready to Launch)
+
+A declarative Render Blueprint ([`render.yaml`](./render.yaml)) provisions the FastAPI backend and managed PostgreSQL database (`alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT`).
+
+1. **Backend (Render):** New → Blueprint → connect `CodeSparks45/BriefReady`. Set `CORS_ORIGINS` to your exact Vercel URL. Keep `GENERATION_PROVIDER=rules-engine` (default) or add `GEMINI_API_KEY` and set `GENERATION_PROVIDER=gemini`.
+2. **Frontend (Vercel):** Import `CodeSparks45/BriefReady`, set Root Directory to `frontend`, add `NEXT_PUBLIC_API_BASE_URL=https://<render-api>.onrender.com`, and deploy.
+3. Verify `GET /api/health` returns `200 OK` and test creating a brief in an incognito browser.
+
+See [`docs/PHASE_7_DEPLOYMENT_AND_QA_REPORT.md`](./docs/PHASE_7_DEPLOYMENT_AND_QA_REPORT.md) and the Round 2 submission PDF at [`docs/submission/BriefReady_Round2_Submission.pdf`](./docs/submission/BriefReady_Round2_Submission.pdf).
 
 ---
 
