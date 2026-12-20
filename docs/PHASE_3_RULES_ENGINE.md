@@ -1,7 +1,7 @@
 # BriefReady — Phase 3: Deterministic Rules-Based Initial Brief Generator
 
-Module: [`backend/app/services/brief_generator.py`](../backend/app/services/brief_generator.py)  
-Tests: [`backend/tests/test_brief_generator.py`](../backend/tests/test_brief_generator.py)  
+Module: [`backend/app/services/brief_generator.py`](../backend/app/services/brief_generator.py)
+Tests: [`backend/tests/test_brief_generator.py`](../backend/tests/test_brief_generator.py)
 Contract: Frozen v1.0.0 (`docs/brief-response.schema.json`, `backend/app/schemas/brief.py`)
 
 ---
@@ -67,7 +67,8 @@ Emits `missing_info[]` items (no source quotes) when absent:
 ## 4. Known Limitations (Honest Assessment)
 
 - **Not semantic understanding:** Relies on keyword and punctuation patterns; paraphrased requirements, implicit cross-sentence references (e.g., *"make it faster"*), and nuanced business logic can be misclassified as `UNCLEAR` rather than `CONFIRMED`.
-- **Same-line negation bleed (inherited from Phase 2):** In `"Actually, no online payments. Customers should order through WhatsApp."`, Phase 2's ±48-character same-line heuristic sees `"no"` from the first sentence and conservatively downgrades the second sentence to `NEEDS_REVIEW` with a `NEGATION_CUE` warning.
+- **Sentence-boundary context clipping:** `verifier.py` clips its ±48-code-point warning window at `.`, `!`, `?`, `।`, `\r`, and `\n` so preceding-sentence negations do not contaminate unrelated affirmative sentences while preserving same-sentence negation and trailing `?` uncertainty cues.
+- **Conservative exact-text deduplication:** Identical repeated sentences (ignoring case, whitespace runs, and trailing sentence punctuation) are merged into one logical requirement and one deliverable while preserving **all** distinct verbatim evidence spans and `related_req_codes` links. Distinct phrasings are never fuzzy-merged.
 - **Contradiction heuristic is lexical:** `_find_contradiction_indices` checks shared 4+ character non-stopword tokens with opposite polarity; it can miss synonym conflicts or over-flag unrelated sentences sharing a generic noun.
 - **Single-language focus:** English plus basic Hinglish/Devanagari cues (`chahiye`, `nahi`, `mat`, `₹`, `।`). Not a full multilingual NLP parser.
 - **No scope-change versioning yet:** Follow-up comparison, revision history, dependency impact propagation, and approval workflows belong to Phases 8–9.

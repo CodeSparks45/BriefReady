@@ -230,15 +230,13 @@ class TestNegationConditionsAndContradictions:
         assert brief.cues.budget_cues[0].is_ambiguous is True
         assert "conditional" in (brief.cues.budget_cues[0].note or "").lower()
 
-        # WhatsApp ordering is extracted with exact verified quote.
-        # Because Phase 2's same-line context heuristic inspects ±48 chars,
-        # the preceding sentence's "no" conservatively downgrades it to NEEDS_REVIEW
-        # rather than risking a false CONFIRMED.
+        # WhatsApp ordering is an affirmative requirement backed by its own exact span;
+        # sentence-boundary clipping prevents the preceding sentence's "no" from bleeding in.
         wa = [r for r in brief.requirements if "whatsapp" in r.description.lower()]
         assert wa
-        assert wa[0].category == RequirementCategory.NEEDS_REVIEW
+        assert wa[0].category == RequirementCategory.CONFIRMED
         assert wa[0].evidence[0].verification_status == VerificationStatus.VERIFIED
-        assert "NEGATION_CUE" in (wa[0].evidence[0].verification_note or "")
+        assert BAKERY_FOLLOWUP[wa[0].evidence[0].start_offset : wa[0].evidence[0].end_offset] == wa[0].evidence[0].quote
 
     def test_may_add_later_is_unclear_not_confirmed(self) -> None:
         brief = generate_initial_brief(
@@ -273,17 +271,33 @@ class TestEdgeCasesAndValidation:
         assert brief.requirements[0].category != RequirementCategory.CONFIRMED
         _assert_all_verified_offsets_exact(brief)
 
-    def test_duplicate_phrases_preserve_distinct_exact_spans(self) -> None:
-        text = "Build a dashboard. Build a dashboard."
+    def test_duplicate_phrases_deduplicated_with_all_evidence_preserved(self) -> None:
+        text = "Build a bakery website. Build a bakery website."
+        brief = generate_initial_brief(text, brief_id=FIXED_ID, now=FIXED_TIME)
+        assert len(brief.requirements) == 1
+        req = brief.requirements[0]
+        assert req.category == RequirementCategory.CONFIRMED
+        spans = [(ev.start_offset, ev.end_offset) for ev in req.evidence]
+        assert spans == [(0, 23), (24, 47)]
+        assert len(brief.deliverables) == 1
+        assert brief.deliverables[0].related_req_codes == [req.req_code]
+        _assert_all_verified_offsets_exact(brief)
+
+    def test_similar_but_distinct_requirements_not_merged(self) -> None:
+        text = "Build a bakery website. Build a bakery mobile app."
         brief = generate_initial_brief(text, brief_id=FIXED_ID, now=FIXED_TIME)
         assert len(brief.requirements) == 2
-        spans = [
-            (r.evidence[0].start_offset, r.evidence[0].end_offset)
-            for r in brief.requirements
-        ]
-        # Distinct verbatim spans are anchored without losing position information
-        assert spans[0] != spans[1]
-        assert spans == [(0, 18), (19, 37)]
+        assert len(brief.deliverables) == 2
+        assert brief.deliverables[0].related_req_codes != brief.deliverables[1].related_req_codes
+        _assert_all_verified_offsets_exact(brief)
+
+    def test_unrelated_negation_does_not_downgrade_affirmative_sentence(self) -> None:
+        text = "Do not add online payments. The website must include a menu."
+        brief = generate_initial_brief(text, brief_id=FIXED_ID, now=FIXED_TIME)
+        menu_reqs = [r for r in brief.requirements if "menu" in r.description.lower()]
+        pay_reqs = [r for r in brief.requirements if "online payments" in r.description.lower()]
+        assert menu_reqs and menu_reqs[0].category == RequirementCategory.CONFIRMED
+        assert pay_reqs and pay_reqs[0].category == RequirementCategory.NEEDS_REVIEW
         _assert_all_verified_offsets_exact(brief)
 
     def test_unicode_marathi_and_hindi_with_inr(self) -> None:

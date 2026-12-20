@@ -195,6 +195,12 @@ def segment_source_text(source_text: str) -> list[SourceSegment]:
     return segments
 
 
+def _dedup_key(text: str) -> str:
+    """Conservative canonical key for exact-text deduplication only (no fuzzy matching)."""
+    collapsed = re.sub(r"\s+", " ", text.strip()).casefold()
+    return collapsed.rstrip(".!?\u0964")
+
+
 def _extract_topic_tokens(text: str) -> set[str]:
     words = re.findall(r"[A-Za-z0-9]{4,}", text.lower())
     return {w for w in words if w not in _TOPIC_STOPWORDS}
@@ -408,10 +414,6 @@ def _classify_requirements(
                 "as an unconditional commitment."
             )
             clarification_needed = "Confirm whether this item is in v1 scope and under what exact condition."
-        elif has_budget and has_condition:
-            proposed = RequirementCategory.UNCLEAR
-            unclear_reason = "Budget figure appears tied to a condition."
-            clarification_needed = "Confirm the base budget and the conditional budget explicitly."
         elif has_vague:
             proposed = RequirementCategory.UNCLEAR
             unique_vague = ", ".join(dict.fromkeys(v.lower() for v in vague_hits))
@@ -459,6 +461,33 @@ def _classify_requirements(
                 or "Review the evidence span and context cues before confirming."
             )
 
+        evidence_records: list[EvidenceRecord] = [
+            ev.to_evidence_record() for ev in outcome.evidence_results
+        ]
+
+        # Conservative exact-text deduplication preserving all exact evidence spans
+        key = _dedup_key(description)
+        existing_idx = next(
+            (
+                i
+                for i, r in enumerate(requirements)
+                if _dedup_key(r.description) == key and r.category == effective
+            ),
+            None,
+        )
+        if existing_idx is not None:
+            existing = requirements[existing_idx]
+            merged_evidence = list(existing.evidence)
+            for ev in evidence_records:
+                if (ev.quote, ev.start_offset, ev.end_offset) not in {
+                    (e.quote, e.start_offset, e.end_offset) for e in merged_evidence
+                }:
+                    merged_evidence.append(ev)
+            requirements[existing_idx] = existing.model_copy(
+                update={"evidence": merged_evidence}
+            )
+            continue
+
         # Assign stable IDs matching effective category
         if effective == RequirementCategory.CONFIRMED:
             confirmed_idx += 1
@@ -469,10 +498,6 @@ def _classify_requirements(
         else:
             review_idx += 1
             req_code = f"REV-{review_idx:03d}"
-
-        evidence_records: list[EvidenceRecord] = [
-            ev.to_evidence_record() for ev in outcome.evidence_results
-        ]
 
         requirements.append(
             RequirementItem(
@@ -569,23 +594,44 @@ def _detect_missing_info(
 
 
 def _build_deliverables(requirements: list[RequirementItem]) -> list[DeliverableItem]:
-    """Generate deliverable candidates strictly from grounded requirement items."""
+    """Generate deduplicated deliverable candidates strictly from grounded requirements."""
     deliverables: list[DeliverableItem] = []
+    by_key: dict[str, int] = {}
     for req in requirements:
         # Only create deliverable candidates for statements referencing a concrete artifact/feature
         if not _DELIVERABLE_ACTION_RE.search(req.description):
             continue
         # Do not create a confirmed deliverable for negated/conflicted items
-        if req.category == RequirementCategory.NEEDS_REVIEW:
+        if req.category in {RequirementCategory.NEEDS_REVIEW, RequirementCategory.UNCLEAR}:
             status = DeliverableStatus.REQUIRES_APPROVAL
-            note = "Flagged for human review before committing as a deliverable."
-        elif req.category == RequirementCategory.UNCLEAR:
-            status = DeliverableStatus.REQUIRES_APPROVAL
-            note = req.clarification_needed or "Needs scope clarification before commitment."
+            note = (
+                "Flagged for human review before committing as a deliverable."
+                if req.category == RequirementCategory.NEEDS_REVIEW
+                else (req.clarification_needed or "Needs scope clarification before commitment.")
+            )
         else:
             status = DeliverableStatus.CONFIRMED
             note = "Derived from verified client statement."
 
+        key = _dedup_key(req.description)
+        if key in by_key:
+            idx = by_key[key]
+            existing = deliverables[idx]
+            codes = list(existing.related_req_codes)
+            if req.req_code not in codes:
+                codes.append(req.req_code)
+            # Fail-closed status promotion if any linked item requires approval
+            merged_status = (
+                DeliverableStatus.REQUIRES_APPROVAL
+                if DeliverableStatus.REQUIRES_APPROVAL in {existing.status, status}
+                else existing.status
+            )
+            deliverables[idx] = existing.model_copy(
+                update={"related_req_codes": codes, "status": merged_status}
+            )
+            continue
+
+        by_key[key] = len(deliverables)
         deliverables.append(
             DeliverableItem(
                 id=f"DEL-{len(deliverables) + 1:03d}",
