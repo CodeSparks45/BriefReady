@@ -128,8 +128,11 @@ Offsets remain zero-based, end-exclusive **Unicode code-point** indices into the
    - Existing v1.0 endpoints (`/api/briefs`, `/api/briefs/{id}`, `/api/briefs/{id}/generate`, `/api/briefs/{id}/history`) keep their exact v1.0 semantics.
    - New v1.1 capabilities expose `provider_metadata.schema_version = "1.1.0"` and live on additive endpoints under `/api/briefs/{id}/sources` and `/api/briefs/{id}/revisions` (not breaking v1.0 `extra="forbid"` consumers).
    - **Important compatibility note:** Because v1.0 Pydantic models use `extra="forbid"`, a strict v1.0 parser **will reject** unknown keys (`sources`, `source_id`). Therefore, v1.1 payloads should be served on explicit v1.1 endpoints or opt-in negotiation (e.g., versioned route or schema flag), never silently injected into strict v1.0 responses.
-5. **Serialization & validation:**
-   - Legacy `source_text` == `sources[0].text` and `source_sha256` == `sources[0].sha256` must be enforced by validator when `sources` is populated.
+### Serialization, Versioning & Validation Decision
+- **Concrete API versioning strategy:** Keep all existing v1.0 endpoints (`/api/briefs`, `/api/briefs/{id}`, `/api/briefs/{id}/generate`, `/api/briefs/{id}/history`) **strictly on v1.0.0 schema** (never inject `sources` or `source_id` into them, preserving `extra="forbid"` safety for strict v1.0 clients). Expose all v1.1 multi-source and revision capabilities strictly through **separate additive endpoints** (`/api/briefs/{id}/sources`, `/api/briefs/{id}/revisions/...`).
+  - *Trade-off:* Slight route duplication over header-based version negotiation, in exchange for zero risk of breaking v1.0 clients and simpler caching/OpenAPI docs.
+- **Validation invariant:** Legacy `source_text` == `sources[0].text` and `source_sha256` == `sources[0].sha256` must be enforced by validator when `sources` is populated.
+- **Schema parity (v1.1):** In v1.1 JSON Schema, mirror Pydantic's `EvidenceRecord` cross-field checks (offsets both null or both non-null, and `end_offset > start_offset`). Do **not** modify frozen v1.0.0 schemas.
 
 ---
 
@@ -146,12 +149,17 @@ Every change item links to: `previous_req_code` (if any), `new_req_code` (if any
 | `CONFLICT` | Direct contradiction between a new verified statement and an existing requirement/statement | `"No online payment"` (`msg-1`) vs. `"Customers should be able to pay online."` (`msg-2`) → `CONFLICT` preserving **both** source quotes until human decides |
 | `UNCLEAR` | Tentative, conditional, or ambiguous follow-up wording | *"Maybe add delivery tracking later."* → `UNCLEAR` (must **never** silently become `CONFIRMED`) |
 
-### Non-Negotiable Classification Rules
+### Non-Negotiable Classification & Decision Ledger Rules
 - A keyword alone must **never** determine classification.
 - Tentative wording must **never** silently become a confirmed requirement.
 - Conflicts remain unresolved (`CONFLICT` / `NEEDS_CLARIFICATION`) until a human approves a decision.
 - Removed requirements remain visible in history and audit trail.
 - Every proposed change links to verifiable source evidence in `sources[]`.
+- **Decision ledger integrity:**
+  - `actor_label` is **user-attested only — NOT authenticated identity** (no auth system exists in MVP).
+  - Decision timestamps (`decided_at`, `created_at`) are server-assigned UTC ISO-8601 values.
+  - Duplicate approval attempts on an already-`APPROVED` revision/change must be rejected cleanly (e.g., `409 Conflict`) or handled idempotently without mutating the approved snapshot.
+  - Rejected changes remain permanently retrievable; a later decision supersedes the earlier decision by appending a new record/audit event without erasing history.
 
 ---
 
@@ -159,15 +167,23 @@ Every change item links to: `previous_req_code` (if any), `new_req_code` (if any
 
 Existing Phase 4 tables (`briefs`, `brief_generations`) remain intact and unedited.
 
-Minimum additive future tables:
+Minimum additive future tables (**4 new tables**, 6 total with existing `briefs` + `brief_generations`):
 1. **`source_messages`** (append-only, immutable)
-   - `id` (`String(36)`, PK), `brief_id` (FK → `briefs.id`, `ON DELETE CASCADE`), `source_code` (`String(32)`, unique with `brief_id`, e.g., `"msg-1"`), `sequence_no` (`Integer`, unique with `brief_id`), `source_type` (`String(32)`), `source_text` (`Text`), `source_sha256` (`String(64)`), `metadata_json` (`JSON`, nullable), `captured_at` (`DateTime(timezone=True)`).
+   - `id` (`String(36)`, PK), `brief_id` (FK → `briefs.id`, `ON DELETE CASCADE`), `source_code` (`String(32)`, e.g., `"msg-1"`), `sequence_no` (`Integer`), `source_type` (`String(32)`), `source_text` (`Text`), `source_sha256` (`String(64)`), `metadata_json` (`JSON`, nullable), `captured_at` (`DateTime(timezone=True)`).
+   - **Constraints:** `UNIQUE(brief_id, source_code)`, `UNIQUE(brief_id, sequence_no)`.
+   - **Why kept:** Required for immutable append-only source provenance and independent UTF-8 SHA-256 verification.
 2. **`brief_revisions`** (versioned baseline snapshots)
-   - `id` (`String(36)`, PK), `brief_id` (FK), `parent_revision_id` (nullable self-FK), `source_message_id` (FK → `source_messages.id`), `version_number` (`Integer`), `status` (`PROPOSED | NEEDS_CLARIFICATION | APPROVED | REJECTED | SUPERSEDED`), `brief_snapshot_json` (`JSON`), `created_at`, `decided_at`.
+   - `id` (`String(36)`, PK), `brief_id` (FK → `briefs.id`, `ON DELETE CASCADE`), `parent_revision_id` (nullable self-FK), `source_message_id` (FK → `source_messages.id`, `ON DELETE RESTRICT`), `version_number` (`Integer`), `status` (`PROPOSED | NEEDS_CLARIFICATION | APPROVED | REJECTED | SUPERSEDED`), `brief_snapshot_json` (`JSON`), `created_at`, `decided_at`.
+   - **Constraints:** `UNIQUE(brief_id, version_number)`.
+   - **Why kept:** Preserves immutable `APPROVED` baseline snapshots and lineage separately from initial generation history.
 3. **`requirement_changes`** (evidence-linked delta records)
-   - `id` (`String(36)`, PK), `revision_id` (FK → `brief_revisions.id`, `ON DELETE CASCADE`), `change_type` (`ADDED | MODIFIED | REMOVED | UNCHANGED | CONFLICT | UNCLEAR`), `previous_req_code` (nullable), `new_req_code` (nullable), `is_conditional` (`Boolean`), `source_message_id` (FK → `source_messages.id`), `evidence_json` (`JSON`), `impacted_deliverable_ids_json` (`JSON`), `decision_status` (`String(32)`), `decision_note` (`Text`, nullable).
-4. **`change_audit_events`** (append-only)
-   - `id` (`String(36)`, PK), `brief_id` (FK), `revision_id` (FK), `change_id` (nullable FK), `actor_label` (`String(64)`), `action` (`String(64)`), `previous_state`, `new_state`, `reason` (`Text`, nullable), `created_at`.
+   - `id` (`String(36)`, PK), `revision_id` (FK → `brief_revisions.id`, `ON DELETE CASCADE`), `change_type` (`ADDED | MODIFIED | REMOVED | UNCHANGED | CONFLICT | UNCLEAR`), `previous_req_code` (nullable), `new_req_code` (nullable), `is_conditional` (`Boolean`), `source_message_id` (FK → `source_messages.id`, `ON DELETE RESTRICT`), `evidence_json` (`JSON`), `impacted_deliverable_ids_json` (`JSON`), `decision_status` (`String(32)`), `decision_note` (`Text`, nullable).
+   - **Why kept:** Enables FK integrity to `source_messages`, per-change decision state transitions, and duplicate-approval guards without brittle JSON-array patching.
+4. **`change_audit_events`** (append-only decision ledger)
+   - `id` (`String(36)`, PK), `brief_id` (FK → `briefs.id`, `ON DELETE CASCADE`), `revision_id` (FK → `brief_revisions.id`, `ON DELETE CASCADE`), `change_id` (nullable FK → `requirement_changes.id`, `ON DELETE SET NULL`), `actor_label` (`String(64)` — user-attested, **not** authenticated), `action` (`String(64)`), `previous_state`, `new_state`, `reason` (`Text`, nullable), `created_at`.
+   - **Why kept:** Guarantees immutable append-only auditability where later decisions supersede earlier ones without erasure.
+
+*Deletion note:* `ON DELETE RESTRICT` on `source_message_id` prevents deleting a source message while revisions or changes reference it. Note that SQLite requires `PRAGMA foreign_keys=ON` (already enabled in `backend/app/db/base.py`).
 
 ### Migration & Rollback Considerations
 - **Backfill step:** For each existing `briefs` row, insert `source_messages` row `"msg-1"` (`sequence_no=1`) copying exact `source_text` and `source_sha256` without alteration.
@@ -197,7 +213,7 @@ Keep all Phase 4 routes unchanged. Future additive endpoints:
 - Load persisted briefs (`GET /api/briefs`, `GET /api/briefs/{id}`) and generation history (`GET /api/briefs/{id}/history`).
 - Render honest loading, empty, and error states matching `ApiErrorResponse`.
 - Implement **Unicode code-point → UTF-16 highlighting** in `SourceTextViewer` (per `docs/UNICODE_OFFSETS.md`) so emoji/non-BMP characters highlight accurately.
-- Keep editing & client-side Markdown/JSON export working cleanly without falsely claiming server-side edit persistence until an update endpoint exists.
+- **Phase 5 editing decision (FINALIZED):** Keep inline edits **local-only draft state** in Phase 5, clearly labelled *"Local edit — not persisted to server"*, with working client-side Markdown/JSON export. Do **not** add `PATCH /api/briefs/{id}` or approval endpoints in Phase 5; this keeps generated snapshots immutable, avoids premature overlap with Phases 8–9 approval semantics, and keeps Phase 5 small and reliable for Round 2.
 
 ### Phase 5 MUST NOT prematurely implement
 - Multi-source follow-up message ingestion (`POST /sources`).
@@ -230,16 +246,16 @@ Keep all Phase 4 routes unchanged. Future additive endpoints:
 
 ### Decisions Finalized in This Design
 - v1.1 evolves **additively** (`sources[]` + optional `source_id` on evidence) while keeping legacy `source_text` / `source_sha256` pointing to `"msg-1"`.
+- **API versioning:** Separate additive v1.1 endpoints (`/sources`, `/revisions`); existing v1.0 endpoints never emit unknown keys into strict `extra="forbid"` clients.
+- **Database design:** 4 additive tables (`source_messages`, `brief_revisions`, `requirement_changes`, `change_audit_events`) with explicit `UNIQUE` constraints and `ON DELETE RESTRICT` on source provenance FKs.
+- **Phase 5 editing:** Local-only draft edits with honest unsaved indicator and client-side exports (no `PATCH` or approval semantics in Phase 5).
+- **Decision ledger:** `actor_label` is user-attested (not authenticated); duplicate approvals are rejected/idempotent; rejected changes remain permanently retrievable.
 - Backend offsets stay **zero-based, end-exclusive Unicode code-point indices** scoped to the referenced `source_id`.
-- `source_messages` and `change_audit_events` are append-only; `APPROVED` revisions are immutable snapshots.
 - No speculative auth, vector DB, RAG, or multi-agent orchestration.
 
-### Unresolved Questions (Require Evidence / Later Decisions)
-1. **Strict v1.0 vs. v1.1 response negotiation:** Because v1.0 models use `extra="forbid"`, should v1.1 expose separate endpoints (`/api/v1.1/...` or `/revisions/...`) or opt-in query/header negotiation?
-2. **Evidence cross-field validation parity:** Should JSON Schema `EvidenceRecord` be tightened in v1.1 to mirror Pydantic's "both offsets null or both non-null" and `end_offset > start_offset` rules?
-3. **Rule-based vs. Gemini-assisted change classification:** Pure rules struggle with paraphrases and implicit references across follow-up messages (e.g., *"skip that part"*). Threshold for when Gemini proposes candidate change mappings (with Python remaining authoritative for verification) should be measured in the Phase 10 evaluation benchmark.
-4. **PostgreSQL runtime verification:** Must be executed against an actual PostgreSQL instance before claiming production migration compatibility.
-5. **Single-source `PATCH` / `approve` gap:** Decide whether Phase 5 needs server-side brief edit persistence and approval (`PATCH /api/briefs/{id}`, `POST /api/briefs/{id}/approve`) or keeps draft edits local until revision approval arrives in Phases 8–9.
+### Remaining Open Questions (For Later Phases Only — Do Not Block Phase 5)
+1. **Rule-based vs. Gemini-assisted change classification:** Threshold for when Gemini proposes candidate change mappings (with Python remaining authoritative for verification) should be measured in the Phase 10 evaluation benchmark.
+2. **PostgreSQL runtime verification:** Must be executed against an actual PostgreSQL instance before claiming production migration compatibility (Phase 6).
 
 ### Explicit Non-Goals
 - No changes to v1.0 schema, Pydantic models, TypeScript types, DB models, or API routes in Phase 4.5.
