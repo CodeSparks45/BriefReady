@@ -6,6 +6,7 @@ import type { EvidenceRecord } from "@/lib/types";
 import { VerificationBadge } from "@/components/brief/VerificationBadge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatOffsetSpan } from "@/lib/utils";
+import { extractVerifiedSpan } from "@/lib/unicode";
 
 export interface SourceTextViewerProps {
   sourceText: string;
@@ -43,16 +44,12 @@ export function SourceTextViewer({
   activeCategory,
   onClearSelection,
 }: SourceTextViewerProps) {
-  const hasValidSpan =
-    activeEvidence !== null &&
-    activeEvidence.start_offset !== null &&
-    activeEvidence.end_offset !== null &&
-    activeEvidence.start_offset >= 0 &&
-    activeEvidence.end_offset <= sourceText.length &&
-    activeEvidence.end_offset > activeEvidence.start_offset &&
-    sourceText.slice(activeEvidence.start_offset, activeEvidence.end_offset) ===
-      activeEvidence.quote;
+  const resolvedSpan = React.useMemo(
+    () => extractVerifiedSpan(sourceText, activeEvidence),
+    [sourceText, activeEvidence]
+  );
 
+  const hasValidSpan = resolvedSpan !== null;
   const isUnverifiedOrMismatch =
     activeEvidence !== null && !hasValidSpan;
 
@@ -79,9 +76,9 @@ export function SourceTextViewer({
           className="rounded-lg border border-border bg-slate-50 p-4 font-sans text-sm leading-7 text-foreground whitespace-pre-wrap break-words"
           data-testid="immutable-source-text"
         >
-          {hasValidSpan && activeEvidence ? (
+          {resolvedSpan && activeEvidence ? (
             <>
-              <span>{sourceText.slice(0, activeEvidence.start_offset!)}</span>
+              <span>{resolvedSpan.before}</span>
               <mark
                 className={`rounded-sm px-0.5 font-medium ${getHighlightClass(
                   activeEvidence,
@@ -89,12 +86,9 @@ export function SourceTextViewer({
                 )}`}
                 data-testid="evidence-highlight-mark"
               >
-                {sourceText.slice(
-                  activeEvidence.start_offset!,
-                  activeEvidence.end_offset!
-                )}
+                {resolvedSpan.match}
               </mark>
-              <span>{sourceText.slice(activeEvidence.end_offset!)}</span>
+              <span>{resolvedSpan.after}</span>
             </>
           ) : (
             sourceText

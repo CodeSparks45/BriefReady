@@ -7,7 +7,7 @@ import {
   MAX_SOURCE_CHARS,
   SAMPLE_PROMPTS,
   type SamplePrompt,
-} from "@/lib/sample-presentation-data";
+} from "@/lib/samples";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 export interface RequestInputFormProps {
   onSubmit: (payload: GenerateBriefRequest) => void | Promise<void>;
   isSubmitting: boolean;
+  submitLabel?: string;
   error: string | null;
   maxChars?: number;
 }
@@ -23,6 +24,7 @@ export interface RequestInputFormProps {
 export function RequestInputForm({
   onSubmit,
   isSubmitting,
+  submitLabel = "Creating & Generating Brief…",
   error,
   maxChars = MAX_SOURCE_CHARS,
 }: RequestInputFormProps) {
@@ -44,6 +46,7 @@ export function RequestInputForm({
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isSubmitting) return;
     const trimmed = sourceText.trim();
     if (!trimmed) {
       setValidationError(
@@ -165,7 +168,7 @@ export function RequestInputForm({
 
         <div className="flex flex-col-reverse gap-3 pt-1 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-[11px] text-subtle">
-            Phase 1 UI preview mode uses labelled presentation fixtures (no live Gemini or DB call yet).
+            Creates a persisted brief via FastAPI and runs deterministic evidence verification.
           </p>
           <Button
             type="submit"
@@ -176,7 +179,7 @@ export function RequestInputForm({
             {isSubmitting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                Preparing Brief Workspace…
+                {submitLabel}
               </>
             ) : (
               <>

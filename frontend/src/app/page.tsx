@@ -2,103 +2,90 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
+  AlertCircle,
   CheckCircle2,
+  Clock,
   FileSearch,
   HelpCircle,
+  Loader2,
   MessageSquareText,
+  RefreshCw,
   ShieldCheck,
 } from "lucide-react";
-import type {
-  BriefResponse,
-  GenerateBriefRequest,
-  UpdateBriefRequest,
-} from "@/lib/types";
+import type { GenerateBriefRequest } from "@/lib/types";
 import {
-  PREVIEW_BRIEF_ID,
-  buildGenericPresentationBrief,
-  computeVerificationSummary,
-} from "@/lib/sample-presentation-data";
-import { exportBrief } from "@/lib/exporters";
+  ApiClientError,
+  createBrief,
+  generateBrief,
+  listBriefs,
+  type BriefSummaryResponse,
+} from "@/lib/api";
 import { RequestInputForm } from "@/components/input/RequestInputForm";
-import { BriefWorkspace } from "@/components/brief/BriefWorkspace";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { formatIsoDate } from "@/lib/utils";
 
 export default function HomePage() {
-  const [brief, setBrief] = React.useState<BriefResponse | null>(null);
+  const router = useRouter();
   const [isSubmitting, setIsSubmitting] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
-  const [hasUnsavedLocalEdits, setHasUnsavedLocalEdits] = React.useState(false);
+  const [submitLabel, setSubmitLabel] = React.useState("Creating brief…");
+  const [submitError, setSubmitError] = React.useState<string | null>(null);
+
+  const [savedBriefs, setSavedBriefs] = React.useState<BriefSummaryResponse[]>([]);
+  const [isLoadingList, setIsLoadingList] = React.useState(true);
+  const [listError, setListError] = React.useState<string | null>(null);
+
+  const loadSavedBriefs = React.useCallback(async () => {
+    setIsLoadingList(true);
+    setListError(null);
+    try {
+      const items = await listBriefs();
+      setSavedBriefs(items);
+    } catch (err) {
+      setSavedBriefs([]);
+      setListError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Could not load saved briefs from the backend."
+      );
+    } finally {
+      setIsLoadingList(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void loadSavedBriefs();
+  }, [loadSavedBriefs]);
 
   async function handleGenerate(payload: GenerateBriefRequest) {
-    setError(null);
+    if (isSubmitting) return;
+    setSubmitError(null);
     setIsSubmitting(true);
+    setSubmitLabel("Saving request…");
+
     try {
-      // Phase 1 UI preview ONLY — no backend, Gemini, or DB call is made here.
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      const preview = buildGenericPresentationBrief(
-        payload.source_text,
-        payload.title
+      const created = await createBrief({
+        source_text: payload.source_text,
+        title: payload.title ?? null,
+      });
+
+      setSubmitLabel("Generating & verifying brief…");
+      await generateBrief(created.id);
+
+      router.push(`/briefs/${encodeURIComponent(created.id)}`);
+    } catch (err) {
+      setSubmitError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Failed to create and generate brief. Please try again."
       );
-      setBrief(preview);
-      setHasUnsavedLocalEdits(false);
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    } catch {
-      setError("Could not build the UI preview brief. Please try again.");
+      // Refresh list in case create succeeded before generate failed
+      void loadSavedBriefs();
     } finally {
       setIsSubmitting(false);
     }
-  }
-
-  function handleUpdateBrief(patch: UpdateBriefRequest) {
-    setBrief((current) => {
-      if (!current) return current;
-      const nextRequirements = patch.requirements ?? current.requirements;
-      const nextMissing = patch.missing_info ?? current.missing_info;
-      return {
-        ...current,
-        ...patch,
-        requirements: nextRequirements,
-        missing_info: nextMissing,
-        verification_summary: computeVerificationSummary(
-          nextRequirements,
-          nextMissing.length
-        ),
-        updated_at: new Date().toISOString(),
-      };
-    });
-    setHasUnsavedLocalEdits(true);
-  }
-
-  function handleApprove() {
-    setBrief((current) => {
-      if (!current) return current;
-      const now = new Date().toISOString();
-      return {
-        ...current,
-        status: "approved",
-        approved_at: now,
-        updated_at: now,
-      };
-    });
-    setHasUnsavedLocalEdits(true);
-  }
-
-  if (brief) {
-    return (
-      <BriefWorkspace
-        brief={brief}
-        onUpdateBrief={handleUpdateBrief}
-        onApprove={handleApprove}
-        onExport={(format) => exportBrief(brief, format)}
-        onBack={() => {
-          setBrief(null);
-          setHasUnsavedLocalEdits(false);
-        }}
-        isPreviewMode
-        hasUnsavedLocalEdits={hasUnsavedLocalEdits}
-      />
-    );
   }
 
   return (
@@ -120,17 +107,9 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <Badge variant="info" className="hidden sm:inline-flex">
-              Phase 1 UI Preview
-            </Badge>
-            <Link
-              href={`/briefs/${PREVIEW_BRIEF_ID}`}
-              className="rounded-md border border-border-strong bg-surface px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted whitespace-nowrap"
-            >
-              Open Sample Brief
-            </Link>
-          </div>
+          <Badge variant="outline" className="hidden sm:inline-flex">
+            Rules Engine • v1.0.0
+          </Badge>
         </div>
       </header>
 
@@ -152,8 +131,80 @@ export default function HomePage() {
           <RequestInputForm
             onSubmit={handleGenerate}
             isSubmitting={isSubmitting}
-            error={error}
+            submitLabel={submitLabel}
+            error={submitError}
           />
+        </section>
+
+        {/* Saved Briefs from FastAPI */}
+        <section aria-label="Saved briefs" className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-foreground">
+              Saved Briefs
+            </h2>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void loadSavedBriefs()}
+              disabled={isLoadingList}
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isLoadingList ? "animate-spin" : ""}`}
+              />
+              Refresh
+            </Button>
+          </div>
+
+          {isLoadingList ? (
+            <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-surface px-4 py-8 text-xs text-subtle">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Loading saved briefs…
+            </div>
+          ) : listError ? (
+            <div
+              role="alert"
+              className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-review-border bg-review-bg px-4 py-3.5 text-xs text-review"
+            >
+              <div className="flex items-start gap-2">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{listError}</span>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void loadSavedBriefs()}
+              >
+                Retry
+              </Button>
+            </div>
+          ) : savedBriefs.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-border-strong bg-surface px-4 py-8 text-center text-xs text-subtle">
+              No saved briefs yet. Submit a project request above to create and verify your first brief.
+            </div>
+          ) : (
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {savedBriefs.map((item) => (
+                <Link
+                  key={item.id}
+                  href={`/briefs/${encodeURIComponent(item.id)}`}
+                  className="rounded-xl border border-border bg-surface p-4 transition-colors hover:border-border-strong hover:bg-slate-50 space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-sm font-medium text-foreground truncate">
+                      {item.title || "Untitled Project Brief"}
+                    </span>
+                    <Badge variant="neutral" className="shrink-0">
+                      {item.generation_count} run{item.generation_count === 1 ? "" : "s"}
+                    </Badge>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[11px] text-subtle">
+                    <Clock className="h-3 w-3" />
+                    <span>{formatIsoDate(item.updated_at)}</span>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
         </section>
 
         {/* Four core pillars */}
