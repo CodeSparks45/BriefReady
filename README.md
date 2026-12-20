@@ -8,7 +8,7 @@ BriefReady converts informal client project requests into structured, evidence-b
 
 ---
 
-## Current Architecture (Phase 5 Integrated)
+## Current Architecture
 
 - **Frontend (`frontend/`):** Next.js (App Router), React, TypeScript, Tailwind CSS.
   - Connects directly to the FastAPI backend via a typed API client (`frontend/src/lib/api.ts`).
