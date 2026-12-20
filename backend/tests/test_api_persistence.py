@@ -117,6 +117,45 @@ class TestHealthAndCreation:
             assert resp.status_code == 413
             assert resp.json()["error"]["code"] == "SOURCE_TOO_LARGE"
 
+    def test_malformed_json_returns_safe_422(self, app_and_client) -> None:
+        _, client = app_and_client
+        resp = client.post(
+            "/api/briefs",
+            content="{not valid json",
+            headers={"Content-Type": "application/json"},
+        )
+        assert resp.status_code == 422
+        body = resp.json()
+        assert body["error"]["code"] == "VALIDATION_ERROR"
+        assert "Traceback" not in resp.text
+
+    def test_database_error_returns_safe_500_without_leaking_details(
+        self, app_and_client
+    ) -> None:
+        from sqlalchemy.exc import OperationalError
+
+        _, client = app_and_client
+        created = client.post(
+            "/api/briefs",
+            json={"source_text": "SUPER_SECRET_CLIENT_TEXT bakery website."},
+        )
+        brief_id = created.json()["id"]
+
+        with patch.object(
+            BriefRepository,
+            "record_generation",
+            side_effect=OperationalError("SELECT secret_table", {}, Exception("db down")),
+        ):
+            # TestClient raises server exceptions unless raise_server_exceptions=False
+            with TestClient(client.app, raise_server_exceptions=False) as safe_client:
+                resp = safe_client.post(f"/api/briefs/{brief_id}/generate")
+                assert resp.status_code == 500
+                body = resp.json()
+                assert body["error"]["code"] == "DATABASE_ERROR"
+                assert "secret_table" not in resp.text
+                assert "SUPER_SECRET_CLIENT_TEXT" not in resp.text
+                assert "Traceback" not in resp.text
+
 
 class TestRetrievalGenerationAndHistory:
     def test_full_lifecycle_and_multiple_generations_preserved(

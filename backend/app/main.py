@@ -68,7 +68,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _request: Request, _exc: RequestValidationError
     ) -> JSONResponse:
         return _api_error(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             code="VALIDATION_ERROR",
             message="Request payload or parameters failed validation.",
         )

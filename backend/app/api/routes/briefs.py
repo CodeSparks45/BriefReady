@@ -55,7 +55,7 @@ def create_brief(
     max_chars = request.app.state.settings.max_source_chars
     if len(payload.source_text) > max_chars:
         return _error_response(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             code="SOURCE_TOO_LARGE",
             message=f"source_text exceeds maximum allowed length of {max_chars} characters.",
         )

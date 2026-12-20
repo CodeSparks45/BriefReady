@@ -105,9 +105,10 @@ python -m pytest -v
 
 Integration tests run against isolated temporary SQLite databases created per test (never a production DB), including Alembic `upgrade head` → `downgrade base` → `upgrade head`.
 
-## Known Limitations
+## Known Limitations & Verification Status
 
-- No authentication or multi-user access control (MVP demo API).
+- **PostgreSQL status:** Models and Alembic migrations use portable SQLAlchemy 2.x types and `alembic/env.py` escapes `%` in `DATABASE_URL` for URL-encoded passwords. However, **only SQLite has been runtime-verified in this environment** (`psql` and `docker` are not installed locally). Verify `alembic upgrade head` against your target PostgreSQL instance during Phase 6 deployment (`pip install "psycopg[binary]>=3.2,<4.0"` and use `postgresql+psycopg://...`).
+- **Concurrency:** Each `POST /api/briefs/{id}/generate` creates a new `brief_generations` row inside a transaction, so concurrent calls cannot overwrite each other's history snapshot. Under concurrent writes, the last commit determines `briefs.latest_response_json`.
+- **No authentication or multi-user isolation:** This is an MVP demo API; do not deploy with confidential client data without adding auth and tenant scoping.
 - No Gemini provider yet (runs Phase 3 `rules-engine`).
 - No follow-up scope-change versioning or deliverable impact propagation yet (Phases 8–9).
-- SQLite is intended for local development/tests; use hosted PostgreSQL via `DATABASE_URL` in deployed environments.
