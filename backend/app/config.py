@@ -29,6 +29,21 @@ class Settings:
     environment: str = field(
         default_factory=lambda: os.getenv("BRIEFREADY_ENV", "development")
     )
+    generation_provider: str = field(
+        default_factory=lambda: os.getenv("GENERATION_PROVIDER", "rules-engine").strip().lower()
+    )
+    gemini_api_key: str | None = field(
+        default_factory=lambda: os.getenv("GEMINI_API_KEY") or None
+    )
+    gemini_model: str = field(
+        default_factory=lambda: os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+    )
+    gemini_timeout_seconds: float = field(
+        default_factory=lambda: float(os.getenv("GEMINI_TIMEOUT_SECONDS", "20"))
+    )
+    gemini_max_retries: int = field(
+        default_factory=lambda: int(os.getenv("GEMINI_MAX_RETRIES", "1"))
+    )
 
 
 def get_settings() -> Settings:

@@ -29,6 +29,6 @@ def health_check(
     return HealthResponse(
         status="ok" if db_status == "ok" else "degraded",
         database=db_status,
-        engine="rules-engine",
+        engine=request.app.state.orchestrator.active_primary_name,
         environment=request.app.state.settings.environment,
     )

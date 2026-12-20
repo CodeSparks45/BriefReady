@@ -54,15 +54,50 @@ MAX_SOURCE_CHARS = 10000
 # Segment on sentence-ending punctuation (. ! ? Devanagari danda ।) or newlines
 _SEGMENT_SPLIT_RE = re.compile(r"[^.!?\u0964\r\n]+(?:[.!?\u0964]+|$)")
 
-# General cues (domain-agnostic)
+_DEVANAGARI_DIGITS_MAP = str.maketrans("०१२३४५६७८९", "0123456789")
+
+
+def parse_numeric_amount(raw_value: str) -> Optional[float]:
+    """Safely extract numeric value from ASCII or Devanagari digits for internal use only.
+
+    Never mutates the original source text or evidence quote.
+    """
+    ascii_digits = raw_value.translate(_DEVANAGARI_DIGITS_MAP)
+    match = re.search(r"(\d+(?:,\d+)*(?:\.\d+)?)\s*(k|lakh|lakhs|lac|crore|m|thousand)?", ascii_digits, re.IGNORECASE)
+    if not match:
+        return None
+    base = float(match.group(1).replace(",", ""))
+    suffix = (match.group(2) or "").lower()
+    multiplier = {
+        "k": 1_000.0,
+        "thousand": 1_000.0,
+        "lakh": 100_000.0,
+        "lakhs": 100_000.0,
+        "lac": 100_000.0,
+        "crore": 10_000_000.0,
+        "m": 1_000_000.0,
+    }.get(suffix, 1.0)
+    return base * multiplier
+
+
+# General cues (domain-agnostic; supports ASCII and Devanagari digits)
+_DIGIT = r"[0-9\u0966-\u096F]"
+_AMOUNT = rf"{_DIGIT}+(?:,{_DIGIT}+)*(?:[.,]{_DIGIT}+)?\s*(?:k|lakh|lakhs|lac|crore|m|thousand)?"
+_CURRENCY_PREFIX = r"(?:₹|rs\.?|inr|\$|usd|€|eur)"
+
 _BUDGET_RE = re.compile(
     r"(?:"
-    r"(?:budget|cost|price|spend|spending)\s*"
+    rf"(?:budget|cost|price|spend|spending|payment|बजेट|खर्च)\s*"
     r"(?:(?:can|could|may|might)\s+)?(?:(?:go|be|reach|increase)\s+)?"
     r"(?:is|of|to|around|about|approx\.?|roughly|under|up\s+to|max|maximum)?\s*"
-    r"(?:₹|rs\.?|inr|\$|usd|€|eur)?\s*\d+(?:[.,]\d+)?\s*(?:k|lakh|lakhs|lac|crore|m|thousand)?"
+    rf"(?:{_CURRENCY_PREFIX}\s*{_AMOUNT}|{_DIGIT}+(?:,{_DIGIT}+)*(?:\.\d+)?\s*(?:k|lakh|lakhs|lac|crore|m|thousand))"
     r"|"
-    r"(?:₹|rs\.?|inr|\$|usd|€|eur)\s*\d+(?:[.,]\d+)?\s*(?:k|lakh|lakhs|lac|crore|m|thousand)?"
+    rf"(?:budget|cost|price|spend|spending|बजेट|खर्च)\s*"
+    r"(?:(?:can|could|may|might)\s+)?(?:(?:go|be|reach|increase)\s+)?"
+    r"(?:is|of|to|around|about|approx\.?|roughly|under|up\s+to|max|maximum)?\s*"
+    rf"{_AMOUNT}"
+    r"|"
+    rf"{_CURRENCY_PREFIX}\s*{_AMOUNT}"
     r")",
     re.IGNORECASE,
 )
@@ -72,11 +107,22 @@ _DEADLINE_VAGUE_RE = re.compile(
     re.IGNORECASE,
 )
 
+_MONTH_NAME = (
+    r"(?:january|february|march|april|may|june|july|august|september|october|november|december|"
+    r"jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)"
+)
+_DATE_EXPR = (
+    rf"(?:\d{{1,2}}[/-]\d{{1,2}}(?:[/-]\d{{2,4}})?"
+    rf"|\d{{1,2}}\s+{_MONTH_NAME}(?:,?\s+\d{{4}})?"
+    rf"|{_MONTH_NAME}\s+\d{{1,2}}(?:,?\s+\d{{4}})?"
+    rf"|end\s+of\s+(?:the\s+)?(?:week|month|year))"
+)
+
 _DEADLINE_SPECIFIC_RE = re.compile(
     r"\b(?:"
     r"within\s+\d+\s+(?:day|days|week|weeks|month|months)"
     r"|in\s+\d+\s+(?:day|days|week|weeks|month|months)"
-    r"|by\s+(?:\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|[A-Za-z]+\s+\d{1,2}(?:,?\s+\d{4})?|end\s+of\s+(?:the\s+)?(?:week|month|year))"
+    rf"|(?:on\s+or\s+before|no\s+later\s+than|before|by)\s+{_DATE_EXPR}"
     r"|next\s+(?:week|month|quarter|year)"
     r"|this\s+(?:week|month)"
     r"|live\s+(?:by|in|next)\s+[\w\s]{1,20}"
