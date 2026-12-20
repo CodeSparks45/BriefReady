@@ -11,11 +11,28 @@ def _parse_cors_origins(raw: str) -> list[str]:
     return origins or ["http://localhost:3000"]
 
 
+def normalize_database_url(url: str) -> str:
+    """Normalize legacy Postgres URL schemes for SQLAlchemy + psycopg 3.
+
+    Render/Neon/Supabase often supply `postgres://` or `postgresql://`.
+    Rewrites those prefixes to `postgresql+psycopg://` without altering
+    credentials, query parameters, or SQLite URLs.
+    """
+    cleaned = (url or "").strip()
+    if not cleaned:
+        return "sqlite:///./briefready_dev.db"
+    if cleaned.startswith("postgres://"):
+        return "postgresql+psycopg://" + cleaned[len("postgres://") :]
+    if cleaned.startswith("postgresql://"):
+        return "postgresql+psycopg://" + cleaned[len("postgresql://") :]
+    return cleaned
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str = field(
-        default_factory=lambda: os.getenv(
-            "DATABASE_URL", "sqlite:///./briefready_dev.db"
+        default_factory=lambda: normalize_database_url(
+            os.getenv("DATABASE_URL", "sqlite:///./briefready_dev.db")
         )
     )
     cors_origins: list[str] = field(

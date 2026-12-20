@@ -8,6 +8,7 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+from app.config import normalize_database_url
 from app.db.base import Base
 from app.db import models  # noqa: F401  (register ORM metadata)
 
@@ -18,8 +19,9 @@ if config.config_file_name is not None:
 
 env_db_url = os.getenv("DATABASE_URL")
 if env_db_url:
+    normalized_url = normalize_database_url(env_db_url)
     # Escape '%' so URL-encoded PostgreSQL passwords don't trigger configparser interpolation errors
-    config.set_main_option("sqlalchemy.url", env_db_url.replace("%", "%%"))
+    config.set_main_option("sqlalchemy.url", normalized_url.replace("%", "%%"))
 
 target_metadata = Base.metadata
 
