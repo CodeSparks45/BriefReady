@@ -1,0 +1,458 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://briefready.local/schemas/brief-response.schema.json",
+  "title": "BriefResponse",
+  "description": "Frozen Round 2 API contract for a BriefReady project brief. All offsets are zero-based and end-exclusive into immutable source_text.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "title",
+    "status",
+    "source_text",
+    "source_sha256",
+    "overview",
+    "requirements",
+    "missing_info",
+    "cues",
+    "deliverables",
+    "questions",
+    "verification_summary",
+    "provider_metadata",
+    "created_at",
+    "updated_at",
+    "approved_at"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "title": {
+      "type": ["string", "null"]
+    },
+    "status": {
+      "type": "string",
+      "enum": ["draft", "approved"]
+    },
+    "source_text": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Immutable original client request text. Never modified by brief edits."
+    },
+    "source_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "overview": {
+      "$ref": "#/$defs/ProjectOverview"
+    },
+    "requirements": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RequirementItem"
+      },
+      "description": "Requirements classified as CONFIRMED, UNCLEAR, or NEEDS_REVIEW. MISSING items live in missing_info."
+    },
+    "missing_info": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/MissingInfoItem"
+      },
+      "description": "Represents the MISSING status category: absent information with no fabricated source evidence."
+    },
+    "cues": {
+      "$ref": "#/$defs/ProjectCues"
+    },
+    "deliverables": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DeliverableItem"
+      }
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ClarificationQuestion"
+      }
+    },
+    "verification_summary": {
+      "$ref": "#/$defs/VerificationSummary"
+    },
+    "provider_metadata": {
+      "$ref": "#/$defs/ProviderMetadata"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "approved_at": {
+      "type": ["string", "null"],
+      "format": "date-time"
+    }
+  },
+  "$defs": {
+    "VerificationStatus": {
+      "type": "string",
+      "enum": [
+        "VERIFIED",
+        "OFFSET_CORRECTED",
+        "UNVERIFIED_QUOTE",
+        "INVALID_OFFSETS",
+        "AMBIGUOUS_MATCH",
+        "HUMAN_REVIEWED"
+      ]
+    },
+    "RequirementCategory": {
+      "type": "string",
+      "enum": ["CONFIRMED", "UNCLEAR", "NEEDS_REVIEW"]
+    },
+    "DeliverableStatus": {
+      "type": "string",
+      "enum": ["confirmed", "pending", "requires_approval"]
+    },
+    "PriorityTier": {
+      "type": "string",
+      "enum": ["P1", "P2", "P3"]
+    },
+    "EvidenceRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "quote",
+        "start_offset",
+        "end_offset",
+        "verification_status",
+        "verification_note"
+      ],
+      "properties": {
+        "quote": {
+          "type": "string"
+        },
+        "start_offset": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Zero-based start index into source_text, or null if unverified/invalid."
+        },
+        "end_offset": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "End-exclusive index into source_text, or null if unverified/invalid."
+        },
+        "verification_status": {
+          "$ref": "#/$defs/VerificationStatus"
+        },
+        "verification_note": {
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "ProjectOverview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["project_name", "purpose", "intended_users", "summary"],
+      "properties": {
+        "project_name": {
+          "type": ["string", "null"]
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "intended_users": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "summary": {
+          "type": "string"
+        }
+      }
+    },
+    "RequirementItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "req_code",
+        "category",
+        "description",
+        "unclear_reason",
+        "clarification_needed",
+        "evidence",
+        "human_edited",
+        "sort_order"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "req_code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "category": {
+          "$ref": "#/$defs/RequirementCategory"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unclear_reason": {
+          "type": ["string", "null"]
+        },
+        "clarification_needed": {
+          "type": ["string", "null"]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EvidenceRecord"
+          }
+        },
+        "human_edited": {
+          "type": "boolean"
+        },
+        "sort_order": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "if": {
+        "properties": {
+          "category": { "const": "CONFIRMED" }
+        },
+        "required": ["category"]
+      },
+      "then": {
+        "properties": {
+          "evidence": {
+            "minItems": 1,
+            "contains": {
+              "type": "object",
+              "required": ["start_offset", "end_offset", "verification_status"],
+              "properties": {
+                "start_offset": { "type": "integer", "minimum": 0 },
+                "end_offset": { "type": "integer", "minimum": 1 },
+                "verification_status": {
+                  "enum": ["VERIFIED", "OFFSET_CORRECTED"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "MissingInfoItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "category",
+        "description",
+        "why_it_matters",
+        "consequence",
+        "human_edited"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "why_it_matters": {
+          "type": "string",
+          "minLength": 1
+        },
+        "consequence": {
+          "type": "string",
+          "minLength": 1
+        },
+        "human_edited": {
+          "type": "boolean"
+        }
+      }
+    },
+    "CueItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "cue_type",
+        "extracted_value",
+        "is_ambiguous",
+        "note",
+        "evidence"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cue_type": {
+          "type": "string",
+          "enum": ["deadline", "budget"]
+        },
+        "extracted_value": {
+          "type": "string",
+          "minLength": 1
+        },
+        "is_ambiguous": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": ["string", "null"]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EvidenceRecord"
+          }
+        }
+      }
+    },
+    "ProjectCues": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["deadline_cues", "budget_cues"],
+      "properties": {
+        "deadline_cues": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/CueItem" }
+        },
+        "budget_cues": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/CueItem" }
+        }
+      }
+    },
+    "DeliverableItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "status",
+        "note",
+        "related_req_codes",
+        "human_edited"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "$ref": "#/$defs/DeliverableStatus"
+        },
+        "note": {
+          "type": ["string", "null"]
+        },
+        "related_req_codes": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "human_edited": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ClarificationQuestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "related_id",
+        "priority_tier",
+        "priority_category",
+        "question",
+        "reason",
+        "expected_impact",
+        "human_edited"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "related_id": {
+          "type": ["string", "null"]
+        },
+        "priority_tier": {
+          "$ref": "#/$defs/PriorityTier"
+        },
+        "priority_category": {
+          "type": "string",
+          "minLength": 1
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expected_impact": {
+          "type": "string",
+          "minLength": 1
+        },
+        "human_edited": {
+          "type": "boolean"
+        }
+      }
+    },
+    "VerificationSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total_requirements",
+        "confirmed_count",
+        "unclear_count",
+        "missing_count",
+        "needs_review_count",
+        "verified_evidence_count",
+        "offset_corrected_count",
+        "downgraded_count",
+        "ambiguous_match_count",
+        "unverified_quote_count"
+      ],
+      "properties": {
+        "total_requirements": { "type": "integer", "minimum": 0 },
+        "confirmed_count": { "type": "integer", "minimum": 0 },
+        "unclear_count": { "type": "integer", "minimum": 0 },
+        "missing_count": { "type": "integer", "minimum": 0 },
+        "needs_review_count": { "type": "integer", "minimum": 0 },
+        "verified_evidence_count": { "type": "integer", "minimum": 0 },
+        "offset_corrected_count": { "type": "integer", "minimum": 0 },
+        "downgraded_count": { "type": "integer", "minimum": 0 },
+        "ambiguous_match_count": { "type": "integer", "minimum": 0 },
+        "unverified_quote_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ProviderMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider_name", "model_name", "schema_version"],
+      "properties": {
+        "provider_name": { "type": "string", "minLength": 1 },
+        "model_name": { "type": ["string", "null"] },
+        "schema_version": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}
