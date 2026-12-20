@@ -48,6 +48,8 @@ _UNCERTAINTY_LATIN_RE = re.compile(
     re.IGNORECASE,
 )
 
+_SENTENCE_BOUNDARY_RE = re.compile(r"[.!?\u0964\r\n]")
+
 _VERIFIED_STATUSES = frozenset(
     {VerificationStatus.VERIFIED, VerificationStatus.OFFSET_CORRECTED}
 )
@@ -279,11 +281,15 @@ def detect_context_warnings(
 
     prefix = source_text[left_start:start_offset]
     suffix = source_text[end_offset:right_end]
-    # Keep surrounding cue checks focused on the nearest clause line when possible
-    if "\n" in prefix:
-        prefix = prefix.rsplit("\n", 1)[-1]
-    if "\n" in suffix:
-        suffix = suffix.split("\n", 1)[0]
+    # Clip context window at sentence and line boundaries (., !, ?, ।, \r, \n)
+    # so cues from adjacent sentences do not contaminate the current span.
+    prefix = _SENTENCE_BOUNDARY_RE.split(prefix)[-1]
+    if quote and _SENTENCE_BOUNDARY_RE.search(quote[-1]):
+        suffix = ""
+    else:
+        suffix_match = _SENTENCE_BOUNDARY_RE.search(suffix)
+        if suffix_match:
+            suffix = suffix[: suffix_match.end()]
     context_text = f"{prefix}{quote}{suffix}"
 
     # Negation cues (Latin / Hinglish + Devanagari)

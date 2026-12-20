@@ -307,6 +307,47 @@ class TestContextWarnings:
         assert outcome.downgraded is True
         assert "NEGATION_CUE" in (outcome.downgrade_reason or "")
 
+    @pytest.mark.parametrize(
+        "source,affirmative_quote",
+        [
+            ("Do not add login. Build a bakery website.", "Build a bakery website."),
+            ("Do not add online payments. The website must include a menu.", "The website must include a menu."),
+            ("Actually, no online payments. Customers should order through WhatsApp.", "Customers should order through WhatsApp."),
+            ("Do not add login! Build a bakery website.", "Build a bakery website."),
+            ("Do not add login? Build a bakery website.", "Build a bakery website."),
+            ("Do not add login। Build a bakery website.", "Build a bakery website."),
+            ("Do not add login.\nBuild a bakery website.", "Build a bakery website."),
+        ],
+    )
+    def test_sentence_boundary_prevents_negation_bleed(
+        self, source: str, affirmative_quote: str
+    ) -> None:
+        start = source.index(affirmative_quote)
+        end = start + len(affirmative_quote)
+        warnings = detect_context_warnings(source, affirmative_quote, start, end)
+        assert not any(w.code == "NEGATION_CUE" for w in warnings)
+
+        outcome = verify_requirement_evidence(
+            source,
+            RequirementCategory.CONFIRMED,
+            [CandidateEvidence(quote=affirmative_quote, start_offset=start, end_offset=end)],
+        )
+        assert outcome.effective_category == RequirementCategory.CONFIRMED
+        assert outcome.downgraded is False
+
+    @pytest.mark.parametrize(
+        "source,quote",
+        [
+            ("The website must not include online payments.", "online payments"),
+            ("Do not include authentication in the website.", "authentication"),
+        ],
+    )
+    def test_same_sentence_negation_still_detected(self, source: str, quote: str) -> None:
+        start = source.index(quote)
+        end = start + len(quote)
+        warnings = detect_context_warnings(source, quote, start, end)
+        assert any(w.code == "NEGATION_CUE" for w in warnings)
+
 
 class TestHashIntegrityAndImmutability:
     def test_source_hash_correct_and_unicode_safe(self) -> None:
