@@ -4,13 +4,14 @@ import * as React from "react";
 import {
   AlertCircle,
   ArrowLeft,
-  CheckCircle2,
   Download,
   FileJson,
   FileText,
+  History,
   Info,
   Layers,
-  ShieldCheck,
+  RefreshCw,
+  RotateCcw,
 } from "lucide-react";
 import type {
   BriefResponse,
@@ -22,6 +23,7 @@ import type {
   RequirementItem,
   UpdateBriefRequest,
 } from "@/lib/types";
+import type { GenerationHistoryItemResponse } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -37,13 +39,16 @@ import { cn, formatIsoDate } from "@/lib/utils";
 export interface BriefWorkspaceProps {
   brief: BriefResponse;
   onUpdateBrief: (patch: UpdateBriefRequest) => void | Promise<void>;
-  onApprove: () => void | Promise<void>;
+  onDiscardLocalEdits?: () => void;
+  onRegenerate?: () => void | Promise<void>;
   onExport: (format: "md" | "json") => void;
   onBack?: () => void;
-  isPreviewMode?: boolean;
+  history?: GenerationHistoryItemResponse[];
+  activeGenerationId?: string | null;
+  onSelectGeneration?: (generationId: string) => void | Promise<void>;
+  isLoadingGeneration?: boolean;
+  isRegenerating?: boolean;
   hasUnsavedLocalEdits?: boolean;
-  isSaving?: boolean;
-  isApproving?: boolean;
   error?: string | null;
 }
 
@@ -61,13 +66,16 @@ const SECTION_LINKS = [
 export function BriefWorkspace({
   brief,
   onUpdateBrief,
-  onApprove,
+  onDiscardLocalEdits,
+  onRegenerate,
   onExport,
   onBack,
-  isPreviewMode = false,
+  history = [],
+  activeGenerationId = null,
+  onSelectGeneration,
+  isLoadingGeneration = false,
+  isRegenerating = false,
   hasUnsavedLocalEdits = false,
-  isSaving = false,
-  isApproving = false,
   error = null,
 }: BriefWorkspaceProps) {
   const [activeSelection, setActiveSelection] = React.useState<{
@@ -162,21 +170,12 @@ export function BriefWorkspace({
                   className="text-base font-semibold text-foreground tracking-tight"
                   onSave={(next) => onUpdateBrief({ title: next })}
                 />
-                <Badge
-                  variant={brief.status === "approved" ? "confirmed" : "unclear"}
-                >
-                  {brief.status === "approved" ? (
-                    <>
-                      <CheckCircle2 className="h-3 w-3" />
-                      Approved
-                    </>
-                  ) : (
-                    "Draft"
-                  )}
+                <Badge variant="unclear">
+                  {brief.status === "approved" ? "Approved" : "Draft"}
                 </Badge>
                 {hasUnsavedLocalEdits && (
                   <Badge variant="outline" className="text-[10px]">
-                    {isPreviewMode ? "Local UI edit (unsaved)" : "Unsaved edits"}
+                    Local edit — not persisted to server
                   </Badge>
                 )}
               </div>
@@ -185,17 +184,42 @@ export function BriefWorkspace({
                 <span className="font-mono">
                   {brief.provider_metadata.provider_name}
                 </span>
-                {brief.approved_at
-                  ? ` • Approved: ${formatIsoDate(brief.approved_at)}`
+                {activeGenerationId
+                  ? ` • Generation: ${activeGenerationId.slice(0, 8)}`
                   : ""}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <div className="relative">
+            {hasUnsavedLocalEdits && onDiscardLocalEdits && (
               <Button
                 variant="outline"
+                size="sm"
+                onClick={onDiscardLocalEdits}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Discard local edits
+              </Button>
+            )}
+
+            {onRegenerate && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={isRegenerating || isLoadingGeneration}
+                onClick={onRegenerate}
+              >
+                <RefreshCw
+                  className={cn("h-3.5 w-3.5", isRegenerating && "animate-spin")}
+                />
+                {isRegenerating ? "Regenerating…" : "Regenerate"}
+              </Button>
+            )}
+
+            <div className="relative">
+              <Button
+                variant="default"
                 size="sm"
                 onClick={() => setExportOpen((prev) => !prev)}
                 aria-expanded={exportOpen}
@@ -207,7 +231,7 @@ export function BriefWorkspace({
               {exportOpen && (
                 <div
                   role="menu"
-                  className="absolute right-0 mt-1.5 w-48 rounded-lg border border-border bg-surface p-1 shadow-lg z-40"
+                  className="absolute right-0 mt-1.5 w-52 rounded-lg border border-border bg-surface p-1 shadow-lg z-40"
                 >
                   <button
                     type="button"
@@ -236,36 +260,60 @@ export function BriefWorkspace({
                 </div>
               )}
             </div>
-
-            <Button
-              size="sm"
-              variant={brief.status === "approved" ? "secondary" : "default"}
-              disabled={brief.status === "approved" || isApproving || isSaving}
-              onClick={onApprove}
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              {brief.status === "approved"
-                ? "Approved"
-                : isApproving
-                ? "Approving…"
-                : "Approve Brief"}
-            </Button>
           </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6 space-y-5">
-        {/* Honest Preview / Persistence Notice */}
-        {isPreviewMode && (
+        {/* Honest local-only edit notice */}
+        {hasUnsavedLocalEdits && (
           <div className="flex items-start gap-2.5 rounded-xl border border-blue-200 bg-accent-soft px-4 py-3 text-xs text-slate-800">
             <Info className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
             <div className="leading-relaxed">
               <strong className="font-semibold">
-                Phase 1 UI Preview — Presentation Fixture Only.
+                Local edit — not persisted to server.
               </strong>{" "}
-              No Gemini API call was made, and edits/approvals exist only in local browser memory (not persisted to a backend database). Live backend verification and PostgreSQL persistence connect in Phases 2–6.
+              Your edits exist only in this browser tab and do not modify the saved backend snapshot. Export to keep a copy, or click{" "}
+              <em>Discard local edits</em> to restore the original server result.
             </div>
           </div>
+        )}
+
+        {/* Generation History Selector */}
+        {history.length > 0 && (
+          <section
+            aria-label="Generation history"
+            className="rounded-xl border border-border bg-surface px-4 py-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+              <History className="h-4 w-4 text-accent" />
+              <span>Generation History ({history.length})</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {history.map((item, idx) => {
+                const isSelected = activeGenerationId === item.id;
+                const versionLabel =
+                  idx === 0 ? "Latest" : `Run #${history.length - idx}`;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={isLoadingGeneration}
+                    onClick={() => onSelectGeneration?.(item.id)}
+                    className={cn(
+                      "rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50",
+                      isSelected
+                        ? "border-primary bg-primary text-white"
+                        : "border-border bg-slate-50 text-muted hover:text-foreground hover:bg-surface-muted"
+                    )}
+                    title={`Generation ${item.id} • ${formatIsoDate(item.created_at)}`}
+                  >
+                    {versionLabel} • {formatIsoDate(item.created_at)}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
         )}
 
         {error && (
