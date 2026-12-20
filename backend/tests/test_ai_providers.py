@@ -137,10 +137,12 @@ class TestGeminiProviderOutcomes:
         assert result.brief is not None
         assert result.brief.provider_metadata.provider_name == "gemini"
         req = result.brief.requirements[0]
-        assert req.category == RequirementCategory.CONFIRMED
+        # Exact textual verification succeeds, while AI-derived requirement defaults to NEEDS_REVIEW
+        assert req.category == RequirementCategory.NEEDS_REVIEW
         ev = req.evidence[0]
+        assert ev.verification_status == VerificationStatus.OFFSET_CORRECTED
         assert BAKERY_SOURCE[ev.start_offset : ev.end_offset] == ev.quote
-        assert result.brief.deliverables[0].status == DeliverableStatus.CONFIRMED
+        assert result.brief.deliverables[0].status == DeliverableStatus.REQUIRES_APPROVAL
 
     def test_default_model_configuration(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from app.services.ai.gemini_provider import DEFAULT_GEMINI_MODEL
@@ -319,9 +321,91 @@ class TestEvidenceSafetyAgainstModelClaims:
             provider_name="gemini",
             model_name="gemini-3.5-flash-lite",
         )
-        assert downgraded == 0
-        ev = brief.requirements[0].evidence[0]
+        assert downgraded == 1
+        req = brief.requirements[0]
+        assert req.category == RequirementCategory.NEEDS_REVIEW
+        ev = req.evidence[0]
+        assert ev.verification_status == VerificationStatus.OFFSET_CORRECTED
         assert source[ev.start_offset : ev.end_offset] == quote
+
+    def test_unrelated_valid_quote_cannot_confirm_gemini_requirement(self) -> None:
+        source = "The website should have five pages."
+        extraction = CandidateBriefExtraction.model_validate(
+            {
+                "overview": {"purpose": "Site", "summary": "Site"},
+                "requirements": [
+                    {
+                        "description": "Online payment is mandatory.",
+                        "proposed_category": "CONFIRMED",
+                        "evidence_quotes": [source],
+                    }
+                ],
+            }
+        )
+        brief, downgraded = build_verified_brief_from_candidates(
+            source_text=source,
+            extraction=extraction,
+            provider_name="gemini",
+            model_name="gemini-3.5-flash-lite",
+        )
+        assert downgraded == 1
+        assert brief.requirements[0].category == RequirementCategory.NEEDS_REVIEW
+        assert brief.requirements[0].evidence[0].verification_status == VerificationStatus.OFFSET_CORRECTED
+
+    @pytest.mark.parametrize(
+        "source,cue_type,extracted_value,expect_ambiguous",
+        [
+            # Monetary mismatches (ASCII & Devanagari)
+            ("Budget is ₹5000.", "budget", "₹50000", True),
+            ("Payment ₹५००० पर्यंत असावे.", "budget", "₹५००००", True),
+            # Currency mismatch
+            ("Budget is ₹5000.", "budget", "$5000", True),
+            # Valid equivalent numeric representations
+            ("Budget is ₹5000.", "budget", "INR 5,000", False),
+            ("Budget is ₹5000.", "budget", "₹5k", False),
+            ("Payment ₹५००० पर्यंत असावे.", "budget", "₹5000", False),
+            # Deadline mismatches (day & month)
+            ("Delivery before 15 February.", "deadline", "before 20 February", True),
+            ("Delivery before 15 February.", "deadline", "before 15 March", True),
+            # Exact supported deadline
+            ("Delivery before 15 February.", "deadline", "before 15 February", False),
+            # Tentative deadline wording (must stay ambiguous even if model says False)
+            ("Maybe we can deliver before 15 February.", "deadline", "before 15 February", True),
+        ],
+    )
+    def test_cue_value_and_warning_verification(
+        self,
+        source: str,
+        cue_type: str,
+        extracted_value: str,
+        expect_ambiguous: bool,
+    ) -> None:
+        extraction = CandidateBriefExtraction.model_validate(
+            {
+                "overview": {"purpose": "Site", "summary": "Site"},
+                "cues": [
+                    {
+                        "cue_type": cue_type,
+                        "extracted_value": extracted_value,
+                        "is_ambiguous": False,
+                        "evidence_quote": source,
+                    }
+                ],
+            }
+        )
+        brief, _ = build_verified_brief_from_candidates(
+            source_text=source,
+            extraction=extraction,
+            provider_name="gemini",
+            model_name="gemini-3.5-flash-lite",
+        )
+        cue = (
+            brief.cues.budget_cues[0]
+            if cue_type == "budget"
+            else brief.cues.deadline_cues[0]
+        )
+        assert cue.is_ambiguous is expect_ambiguous
+        assert cue.evidence[0].verification_status == VerificationStatus.OFFSET_CORRECTED
 
     def test_negation_in_model_confirmed_claim_downgraded(self) -> None:
         source = "The website must not include online payments."

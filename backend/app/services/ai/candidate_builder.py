@@ -29,6 +29,7 @@ from app.schemas.brief import (
     VerificationSummary,
 )
 from app.services.ai.base import CandidateBriefExtraction
+from app.services.brief_generator import parse_numeric_amount
 from app.services.verifier import (
     CandidateEvidence,
     VerificationResult,
@@ -36,6 +37,69 @@ from app.services.verifier import (
     verify_evidence_item,
     verify_requirement_evidence,
 )
+
+import re
+
+_CURRENCY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("INR", re.compile(r"(?:₹|\brs\.?|\binr\b)", re.IGNORECASE)),
+    ("USD", re.compile(r"(?:\$|\busd\b)", re.IGNORECASE)),
+    ("EUR", re.compile(r"(?:€|\beur\b)", re.IGNORECASE)),
+)
+
+
+def _extract_currency_code(text: str) -> Optional[str]:
+    for code, pattern in _CURRENCY_PATTERNS:
+        if pattern.search(text):
+            return code
+    return None
+
+
+def _collapse_ws_lower(text: str) -> str:
+    return re.sub(r"\s+", " ", text.strip()).lower()
+
+
+def _cue_value_supported_by_quote(
+    cue_type_value: str,
+    extracted_value: str,
+    evidence_quote: str,
+) -> tuple[bool, Optional[str]]:
+    """Deterministically verify that a cue's extracted value is supported by its quote."""
+    norm_val = _collapse_ws_lower(extracted_value)
+    norm_quote = _collapse_ws_lower(evidence_quote)
+
+    if cue_type_value == "budget":
+        val_num = parse_numeric_amount(extracted_value)
+        quote_num = parse_numeric_amount(evidence_quote)
+        val_cur = _extract_currency_code(extracted_value)
+        quote_cur = _extract_currency_code(evidence_quote)
+
+        if val_num is not None:
+            if quote_num is None or abs(val_num - quote_num) > 1e-6:
+                return (
+                    False,
+                    f"Extracted budget value '{extracted_value}' does not match numeric amount in evidence quote.",
+                )
+            if val_cur is not None and quote_cur != val_cur:
+                return (
+                    False,
+                    f"Extracted budget currency '{val_cur}' is not supported by evidence quote.",
+                )
+            return True, None
+
+        if norm_val and norm_val in norm_quote:
+            return True, None
+        return (
+            False,
+            f"Extracted budget value '{extracted_value}' was not found verbatim in evidence quote.",
+        )
+
+    # Deadline cue: require exact normalized substring match (protects day, month, and phrasing)
+    if norm_val and norm_val in norm_quote:
+        return True, None
+    return (
+        False,
+        f"Extracted deadline value '{extracted_value}' was not found verbatim in evidence quote.",
+    )
 
 
 def build_verified_brief_from_candidates(
@@ -89,6 +153,19 @@ def build_verified_brief_from_candidates(
                 clarification_needed
                 or "Review the evidence quote and context before confirming."
             )
+        elif effective == RequirementCategory.CONFIRMED:
+            # AI-derived candidates NEVER auto-promote to CONFIRMED because exact
+            # quote matching does not establish semantic entailment.
+            effective = RequirementCategory.NEEDS_REVIEW
+            downgraded_count += 1
+            unclear_reason = (
+                "Evidence quote passed textual verification, but AI-extracted requirements "
+                "default to NEEDS_REVIEW because exact quote matching does not prove semantic entailment."
+            )
+            clarification_needed = (
+                clarification_needed
+                or "Confirm that the source quote semantically supports this requirement."
+            )
 
         if effective == RequirementCategory.CONFIRMED:
             confirmed_idx += 1
@@ -119,17 +196,38 @@ def build_verified_brief_from_candidates(
             )
         )
 
-    # Verify all cues deterministically
+    # Verify all cues deterministically (textual span, warnings, and value support)
     deadline_cues: list[CueItem] = []
     budget_cues: list[CueItem] = []
     for cue in extraction.cues:
         ver = verify_evidence_item(source_text, cue.evidence_quote, None, None)
         all_ev_results.append(ver)
-        is_ambig = cue.is_ambiguous or (not ver.is_textually_verified)
-        note = cue.note
+        value_ok, value_note = _cue_value_supported_by_quote(
+            cue.cue_type.value,
+            cue.extracted_value,
+            cue.evidence_quote,
+        )
+        is_ambig = (
+            cue.is_ambiguous
+            or (not ver.is_textually_verified)
+            or bool(ver.warnings)
+            or (not value_ok)
+        )
+        note_parts: list[str] = []
+        if cue.note:
+            note_parts.append(cue.note)
         if not ver.is_textually_verified:
-            extra = "Evidence quote could not be verified verbatim; treat cue as unverified."
-            note = f"{note} {extra}".strip() if note else extra
+            note_parts.append(
+                "Evidence quote could not be verified verbatim; treat cue as unverified."
+            )
+        if ver.warnings:
+            warning_codes = ", ".join(sorted({w.code for w in ver.warnings}))
+            note_parts.append(
+                f"Context review warning(s) detected ({warning_codes}); cue marked ambiguous."
+            )
+        if not value_ok and value_note:
+            note_parts.append(value_note)
+        note = " ".join(note_parts) if note_parts else None
 
         if cue.cue_type.value == "deadline":
             deadline_cues.append(
