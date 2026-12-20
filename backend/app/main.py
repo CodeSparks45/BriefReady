@@ -15,6 +15,9 @@ from app.api.routes import briefs, health
 from app.config import Settings, get_settings
 from app.db.base import create_db_engine, create_session_factory, session_generator
 from app.schemas.brief import ApiErrorDetail, ApiErrorResponse
+from app.services.ai.gemini_provider import GeminiProvider
+from app.services.ai.orchestrator import GenerationOrchestrator
+from app.services.ai.rules_provider import RulesEngineProvider
 
 logger = logging.getLogger("briefready")
 
@@ -31,7 +34,23 @@ def _api_error(
     return JSONResponse(status_code=status_code, content=payload.model_dump(mode="json"))
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def _build_orchestrator(cfg: Settings) -> GenerationOrchestrator:
+    rules_provider = RulesEngineProvider()
+    if cfg.generation_provider == "gemini":
+        primary = GeminiProvider(
+            api_key=cfg.gemini_api_key,
+            model_name=cfg.gemini_model,
+            timeout_seconds=cfg.gemini_timeout_seconds,
+            max_retries=cfg.gemini_max_retries,
+        )
+        return GenerationOrchestrator(primary_provider=primary, fallback_provider=rules_provider)
+    return GenerationOrchestrator(primary_provider=rules_provider, fallback_provider=rules_provider)
+
+
+def create_app(
+    settings: Settings | None = None,
+    orchestrator: GenerationOrchestrator | None = None,
+) -> FastAPI:
     cfg = settings or get_settings()
     engine = create_db_engine(cfg.database_url)
     session_factory = create_session_factory(engine)
@@ -54,6 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.session_factory = session_factory
     app.state.get_db = lambda: session_generator(session_factory)
+    app.state.orchestrator = orchestrator or _build_orchestrator(cfg)
 
     app.add_middleware(
         CORSMiddleware,

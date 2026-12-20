@@ -17,6 +17,7 @@ BriefReady converts informal client project requests into structured, evidence-b
 - **Backend (`backend/`):** Python, FastAPI, Pydantic (frozen v1.0.0 contract), SQLAlchemy 2.x, Alembic.
   - Deterministic evidence verifier (`backend/app/services/verifier.py`).
   - Deterministic rules-based brief generator (`backend/app/services/brief_generator.py`).
+  - Optional Gemini structured-output provider (`backend/app/services/ai/`) via `google-genai` SDK with deterministic `rules-engine` fallback.
   - Persists briefs (`briefs`) and immutable generation snapshots (`brief_generations`).
 
 ---
@@ -54,6 +55,11 @@ Open `http://localhost:3000`. The FastAPI backend **must be running** for creati
 - `DATABASE_URL` (default: `sqlite:///./briefready_dev.db`)
 - `CORS_ORIGINS` (default: `http://localhost:3000`)
 - `MAX_SOURCE_CHARS` (default: `10000`)
+- `GENERATION_PROVIDER` (`rules-engine` default, or `gemini`)
+- `GEMINI_API_KEY` (required only when `GENERATION_PROVIDER=gemini`)
+- `GEMINI_MODEL` (default: `gemini-2.0-flash`)
+- `GEMINI_TIMEOUT_SECONDS` (default: `20`)
+- `GEMINI_MAX_RETRIES` (default: `1`)
 
 ### Frontend (`frontend/.env.example`)
 - `NEXT_PUBLIC_API_BASE_URL` (placeholder: `http://localhost:8000`)
@@ -82,7 +88,7 @@ npm run build
 
 ## Known Limitations
 
-- **No Gemini/LLM integration yet:** Uses the deterministic `rules-engine` (`provider_name="rules-engine"`).
+- **Gemini live smoke test:** Code supports `GENERATION_PROVIDER=gemini` with automatic fallback to `rules-engine` on errors, timeouts, rate limits, invalid JSON, or missing credentials. Live Gemini API calls are **NOT TESTED** without a configured `GEMINI_API_KEY`.
 - **Local-only draft editing:** Inline edits live in browser memory and do not update the server (`PATCH` is intentionally excluded from Phase 5). Export to Markdown/JSON to keep a copy.
 - **No authentication or multi-user isolation:** Demo MVP API — do not deploy with confidential client data without adding auth and tenant scoping.
 - **PostgreSQL runtime verification pending:** Only SQLite has been runtime-verified locally; PostgreSQL migrations should be verified in the deployment environment.

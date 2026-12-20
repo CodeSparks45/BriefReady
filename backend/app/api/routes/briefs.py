@@ -19,7 +19,7 @@ from app.schemas.api import (
     GenerationHistoryItemResponse,
 )
 from app.schemas.brief import ApiErrorDetail, ApiErrorResponse, BriefResponse, BriefStatus
-from app.services.brief_generator import generate_initial_brief
+from app.services.ai.base import GenerationRequest
 
 logger = logging.getLogger("briefready.api")
 
@@ -134,6 +134,7 @@ def get_brief(
 @router.post("/{brief_id}/generate", response_model=BriefResponse)
 def generate_brief(
     brief_id: UUID,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> BriefResponse | JSONResponse:
     repo = BriefRepository(db)
@@ -146,18 +147,25 @@ def generate_brief(
         )
 
     # Always derive from immutable stored source_text (never trust client-sent text/hash)
-    generated = generate_initial_brief(
-        source_text=brief.source_text,
-        title=brief.title,
-        brief_id=UUID(brief.id),
+    orchestrated = request.app.state.orchestrator.generate(
+        GenerationRequest(
+            source_text=brief.source_text,
+            title=brief.title,
+            brief_id=UUID(brief.id),
+        )
     )
+    generated = orchestrated.brief
+    prov = orchestrated.provenance
 
     gen_record = repo.record_generation(brief=brief, generated=generated)
     logger.info(
-        "Generated brief id=%s generation_id=%s provider=%s",
+        "Generated brief id=%s generation_id=%s requested=%s actual=%s fallback=%s reason=%s",
         brief.id,
         gen_record.id,
-        gen_record.provider_name,
+        prov.requested_provider,
+        prov.actual_provider,
+        prov.fallback_occurred,
+        prov.fallback_reason,
     )
     return generated
 
